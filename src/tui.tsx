@@ -13,9 +13,9 @@
  */
 
 import type { Plugin } from "@opencode/plugin/tui";
-import { TextAttributes } from "@opentui/core";
+import { parseColor, RGBA, TextAttributes, type TextRenderable } from "@opentui/core";
 import { setTimeout as delay } from "node:timers/promises";
-import { createEffect, createSignal, onCleanup, onMount, Show } from "solid-js";
+import { createEffect, createMemo, createSignal, onCleanup, onMount, Show } from "solid-js";
 
 // Kept inline: the TUI hot-reloader cache-busts only the entry file, so a
 // separate module could load stale after edits.
@@ -73,7 +73,66 @@ const RECAP_PROMPT = [
   "Do not mention the recap, session, user, or assistant.",
 ].join(" ");
 
-const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
+const COLLAPSED_RECAP_LINES = 3;
+const SHIMMER_FRAME_MS = 90;
+const SHIMMER_HALF_WIDTH = 3;
+
+/** Blends two theme colors; a shimmer only needs enough steps to read as motion. */
+function mixColor(from: RGBA, to: RGBA, amount: number): RGBA {
+  const [r1, g1, b1, a1] = from.toInts();
+  const [r2, g2, b2, a2] = to.toInts();
+  const mix = (start: number, end: number) => Math.round(start + (end - start) * amount);
+  return RGBA.fromInts(mix(r1, r2), mix(g1, g2), mix(b1, b2), mix(a1, a2));
+}
+
+function ShimmerText(props: {
+  text: string;
+  active: boolean;
+  color: RGBA;
+  dim: RGBA;
+  onClick?: () => void;
+}) {
+  const [frame, setFrame] = createSignal(0);
+  let timer: ReturnType<typeof setInterval> | undefined;
+  const stop = () => {
+    if (timer) clearInterval(timer);
+    timer = undefined;
+  };
+  createEffect(() => {
+    stop();
+    if (!props.active) {
+      setFrame(0);
+      return;
+    }
+    timer = setInterval(() => setFrame((value) => value + 1), SHIMMER_FRAME_MS);
+  });
+  onCleanup(stop);
+
+  const base = createMemo(() => parseColor(props.color));
+  const dim = createMemo(() => parseColor(props.dim));
+  const characters = () => [...props.text];
+  const sweep = () => characters().length + SHIMMER_HALF_WIDTH * 2;
+  const colorAt = (index: number) => {
+    if (!props.active) return props.color;
+    const head = (frame() % sweep()) - SHIMMER_HALF_WIDTH;
+    const strength = Math.max(0, 1 - Math.abs(index - head) / SHIMMER_HALF_WIDTH);
+    return mixColor(dim(), base(), strength);
+  };
+
+  return (
+    <text
+      attributes={TextAttributes.BOLD}
+      selectable={false}
+      onMouseUp={(event) => {
+        if (event.button === 0) props.onClick?.();
+      }}
+    >
+      {characters().map((character, index) => (
+        <span style={{ fg: colorAt(index) }}>{character}</span>
+      ))}
+    </text>
+  );
+}
 
 type RecapModel = { providerID: string; id: string; variant?: string };
 
@@ -607,41 +666,68 @@ export function Controller(props: {
   return null;
 }
 
-function View(props: { context: Plugin.Context; recap?: Recap }) {
-  const [frame, setFrame] = createSignal(0);
-  let spinnerTimer: ReturnType<typeof setInterval> | undefined;
+export function View(props: { context: Plugin.Context; recap?: Recap }) {
+  const [expanded, setExpanded] = createSignal(false);
+  const [lines, setLines] = createSignal(0);
+  const [hovered, setHovered] = createSignal(false);
+  let body: TextRenderable | undefined;
 
-  const setGenerating = (loading: boolean | undefined) => {
-    clearInterval(spinnerTimer);
-    spinnerTimer = loading
-      ? setInterval(() => setFrame((current) => (current + 1) % SPINNER_FRAMES.length), 80)
-      : undefined;
+  const measure = () => {
+    if (body && !body.isDestroyed) setLines(body.virtualLineCount);
   };
+  const overflowing = () => lines() > COLLAPSED_RECAP_LINES;
 
-  createEffect(() => setGenerating(props.recap?.loading));
-  onCleanup(() => clearInterval(spinnerTimer));
+  createEffect(() => {
+    props.recap?.text;
+    setExpanded(false);
+  });
 
   return (
     <box width="100%" paddingRight={1} paddingBottom={1}>
-      <text
-        attributes={TextAttributes.BOLD}
-        fg={props.context.theme.text.base}
-        onMouseUp={() => props.context.keymap.dispatch("session.recap")}
-      >
-        Recap
-      </text>
+      <ShimmerText
+        text="Recap"
+        active={props.recap?.loading === true}
+        color={props.context.theme.text.base}
+        dim={props.context.theme.text.muted}
+        onClick={() => props.context.keymap.dispatch("session.recap")}
+      />
       <box paddingLeft={1}>
-        <Show
-          when={props.recap?.loading}
-          fallback={
-            <Show when={props.recap?.text} fallback={<text fg={props.context.theme.text.muted}>Nothing yet</text>}>
-              <text wrapMode="word" fg={props.context.theme.text.muted}>
-                {props.recap?.text}
+        <Show when={props.recap?.text} fallback={<text fg={props.context.theme.text.muted}>Nothing yet</text>}>
+          <box
+            height={expanded() ? lines() : Math.min(lines() || COLLAPSED_RECAP_LINES, COLLAPSED_RECAP_LINES)}
+            overflow="hidden"
+            flexShrink={0}
+          >
+            <text
+              ref={(node: TextRenderable) => {
+                body = node;
+              }}
+              on:line-info-change={measure}
+              wrapMode="word"
+              flexShrink={0}
+              fg={props.context.theme.text.muted}
+            >
+              {props.recap?.text}
+            </text>
+          </box>
+          <Show when={overflowing()}>
+            <box
+              flexDirection="row"
+              width="100%"
+              backgroundColor={hovered() ? props.context.theme.background.raised.base : undefined}
+              onMouseOver={() => setHovered(true)}
+              onMouseOut={() => setHovered(false)}
+              onMouseUp={(event) => {
+                if (event.button === 0) setExpanded((value) => !value);
+              }}
+            >
+              <text
+                fg={hovered() ? props.context.theme.text.base : props.context.theme.text.muted}
+              >
+                {expanded() ? "▴ less" : "▸ show more"}
               </text>
-            </Show>
-          }
-        >
-          <text fg={props.context.theme.text.muted}>{SPINNER_FRAMES[frame()]} Generating recap...</text>
+            </box>
+          </Show>
         </Show>
         <Show when={props.recap?.error}>
           <text wrapMode="word" fg={props.context.theme.text.muted}>

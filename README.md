@@ -22,6 +22,8 @@ A session recap for the [OpenCode](https://opencode.ai) V2 TUI. A persistent **R
 ## How it works
 
 - **Click the Recap header** (or run **Generate session recap** from `ctrl+p`) to generate immediately.
+- The header shimmers while a recap is generating, so the panel shows progress in place.
+- Long recaps collapse to three lines; click `▸ show more` to expand and `▴ less` to collapse.
 - Each recap summarizes only what the agent has produced **since the previous recap**, so it describes new work rather than restating the session.
 - The latest previous recap is included as context. Tool names and parsed inputs describe requested actions; tool outputs are excluded.
 - Recaps refresh automatically when **any** of these happen since the last recap:
