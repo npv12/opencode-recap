@@ -188,7 +188,7 @@ test("the dedicated default and only the latest previous recap reach later promp
   const entry = assistant("x".repeat(11_000));
   env.cache.push(entry);
   env.step();
-  expect(env.calls[0]!.input.model).toEqual({ providerID: "openai", id: "gpt-6-luna", variant: "none" });
+  expect(env.calls[0]!.input.model).toEqual({ providerID: "opencode-go", id: "hy4-flash", variant: "none" });
   expect(Object.keys(env.calls[0]!.input).sort()).toEqual(["model", "prompt"]);
   env.calls[0]!.result.resolve({ text: "FIRST_RECAP" });
   await settle();
@@ -204,11 +204,18 @@ test("the dedicated default and only the latest previous recap reach later promp
   expect(env.calls[2]!.input.prompt).not.toContain("FIRST_RECAP");
 });
 
-test("custom provider/model selections do not inherit the Luna variant", async () => {
-  const env = await mount({ model: { providerID: " amazon-bedrock ", modelID: " claude-haiku-4-5 " } });
+test("custom model selections use their own variant", async () => {
+  const env = await mount({ model: { model: " amazon-bedrock/claude-haiku-4-5 " } });
   env.cache.push(assistant("Work to summarize."));
   env.command("session.recap");
   expect(env.calls[0]!.input.model).toEqual({ providerID: "amazon-bedrock", id: "claude-haiku-4-5" });
+});
+
+test("model IDs can contain slashes and keep their explicit variant", async () => {
+  const env = await mount({ model: { model: "openrouter/anthropic/claude-haiku#low" } });
+  env.cache.push(assistant("Work to summarize."));
+  env.command("session.recap");
+  expect(env.calls[0]!.input.model).toEqual({ providerID: "openrouter", id: "anthropic/claude-haiku", variant: "low" });
 });
 
 test("output gained during an in-flight request gets a delta-only follow-up", async () => {

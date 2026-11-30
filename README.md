@@ -31,9 +31,9 @@ A session recap for the [OpenCode](https://opencode.ai) V2 TUI. A persistent **R
 - Generation is a read-only side request — nothing ever enters your transcript.
 - The trigger state resets on every recap, on dismissal, and on restart, so recaps only happen in response to real activity.
 
-By default, recaps use a dedicated model (`openai/gpt-6-luna`) with an explicitly attached transcript. If that model or endpoint is unavailable, recap generation fails rather than using the active session model.
+By default, recaps use a dedicated model (`opencode-go/hy4-flash#none`) with an explicitly attached transcript. If that model or endpoint is unavailable, recap generation fails rather than using the active session model.
 
-The plugin selects Luna explicitly, so no global `model` setting is required. The sessionless endpoint uses the server's base configuration: the selected provider/model must be available there, and project-only provider customizations do not apply. Luna uses its `none` variant; custom model selections use their model's default variant.
+The plugin selects the model explicitly, so no global `model` setting is required. The sessionless endpoint uses the server's base configuration: the selected provider/model must be available there, and project-only provider customizations do not apply. Configure a variant with `#variant`; without one, the model's default variant is used.
 
 Transient model failures get three retries after the initial attempt, with 1/2/4-second delays and a fresh 60-second timeout per attempt. Authentication and other invalid-request errors fail immediately. Final failures keep the last displayed recap and show the cause in the panel, including the attempt count when retries were used.
 
@@ -62,21 +62,22 @@ The server entry is a no-op; OpenCode automatically loads the `./tui` entry. For
 
 Options go in the object form of a plugin entry, in `cli.json` (TUI config) or `opencode.jsonc`:
 
-| Option    | Type     | Default            | Description                                    |
-| --------- | -------- | ------------------ | ---------------------------------------------- |
-| `providerID` | `string` | `"openai"`       | Provider for side-request recaps               |
-| `modelID`    | `string` | `"gpt-6-luna"` | Model for side-request recaps                  |
+| Option       | Type     | Default                         | Description                              |
+| ------------ | -------- | ------------------------------- | ---------------------------------------- |
+| `model`      | `string` | `"opencode-go/hy4-flash#none"`  | OpenCode `provider/model#variant` select |
 
 ```jsonc
 {
   "plugins": [
     {
       "package": "@npv12/opencode-recap",
-      "options": { "providerID": "amazon-bedrock", "modelID": "claude-haiku-4-5" }
+      "options": { "model": "amazon-bedrock/claude-haiku-4-5" }
     }
   ]
 }
 ```
+
+The model ID may contain `/`, and `#variant` is optional. Invalid selectors fail with a clear error instead of falling back to another model.
 
 ## Commands
 

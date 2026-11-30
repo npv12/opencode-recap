@@ -22,7 +22,7 @@ import { createEffect, createSignal, onCleanup, onMount, Show } from "solid-js";
 export const AUTO_RECAP_INTERVAL_MS = 3 * 60 * 1_000;
 export const AUTO_RECAP_CHARS = 10_000;
 
-const DEFAULT_RECAP_MODEL = { providerID: "openai", id: "gpt-6-luna", variant: "none" } as const;
+const DEFAULT_RECAP_MODEL = "opencode-go/hy4-flash#none";
 const RECAP_TIMEOUT_MS = 60_000;
 const RECAP_RETRY_DELAYS_MS = [1_000, 2_000, 4_000] as const;
 const TRANSCRIPT_MAX_CHARS = 24_000;
@@ -59,10 +59,8 @@ export function autoRecapDue(state: Pick<RuntimeState, "chars" | "anchorAtMs">, 
 }
 
 export type RecapOptions = {
-  /** Provider used for side-request recaps (default: openai). */
-  providerID?: string;
-  /** Model used for side-request recaps (default: gpt-6-luna). */
-  modelID?: string;
+  /** OpenCode provider/model#variant selector (default: opencode-go/hy4-flash#none). */
+  model?: string;
 };
 
 const RECAP_PROMPT = [
@@ -77,17 +75,22 @@ const RECAP_PROMPT = [
 
 const SPINNER_FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
-function recapModel(options: Record<string, unknown>) {
+type RecapModel = { providerID: string; id: string; variant?: string };
+
+/** Model IDs may contain `/`, so only the first slash separates the provider. */
+function recapModel(options: Record<string, unknown>): RecapModel | undefined {
   const opts = (options ?? {}) as RecapOptions;
-  const providerID = opts.providerID?.trim() || DEFAULT_RECAP_MODEL.providerID;
-  const id = opts.modelID?.trim() || DEFAULT_RECAP_MODEL.id;
-  return {
-    providerID,
-    id,
-    ...(providerID === DEFAULT_RECAP_MODEL.providerID && id === DEFAULT_RECAP_MODEL.id
-      ? { variant: DEFAULT_RECAP_MODEL.variant }
-      : {}),
-  };
+  const selection = typeof opts.model === "string" ? opts.model.trim() : "";
+  const value = selection || DEFAULT_RECAP_MODEL;
+  const slash = value.indexOf("/");
+  if (slash < 1) return undefined;
+  const hash = value.indexOf("#", slash + 1);
+  const providerID = value.slice(0, slash);
+  const id = value.slice(slash + 1, hash < 0 ? undefined : hash);
+  if (providerID.includes("#") || !id) return undefined;
+  const variant = hash < 0 ? undefined : value.slice(hash + 1);
+  if (variant !== undefined && !variant) return undefined;
+  return { providerID, id, ...(variant === undefined ? {} : { variant }) };
 }
 
 type CachedMessage = {
@@ -298,10 +301,11 @@ function recapFailure(error: unknown): { message: string; retryable: boolean; pe
 
 async function generateWithRecapModel(
   context: Plugin.Context,
-  model: { providerID: string; id: string; variant?: string },
+  model: RecapModel | undefined,
   signal: AbortSignal,
   window: { messages: CachedMessage[]; after?: Position; previous?: string; allowStale: boolean },
 ): Promise<{ text?: string; through?: Position }> {
+  if (!model) throw new Error("Invalid model selector. Expected provider/model#variant.");
   const { text: transcript, through } = recapTranscript(
     window.messages,
     window.after,
